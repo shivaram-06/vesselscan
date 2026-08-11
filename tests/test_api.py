@@ -61,3 +61,23 @@ def test_audit_verification_endpoint(client):
     body = client.get("/v1/audit/verify").json()
     assert body["intact"]
     assert body["record_count"] == 1
+
+
+@pytest.mark.parametrize("scan_id", ["../../etc/cron.d/x", "a/b", "x" * 65])
+def test_scan_ids_that_could_escape_the_archive_are_rejected(client, scan_id):
+    assert client.post("/v1/scans", json=_payload(scan_id=scan_id)).status_code == 422
+
+
+def test_reusing_a_scan_id_conflicts_and_keeps_the_chain_intact(client):
+    assert client.post("/v1/scans", json=_payload(scan_id="scan-1")).status_code == 200
+    assert client.post("/v1/scans", json=_payload(scan_id="scan-1")).status_code == 409
+    body = client.get("/v1/audit/verify").json()
+    assert body["intact"]
+    assert body["record_count"] == 1
+
+
+def test_api_key_is_enforced_when_configured(client, monkeypatch):
+    monkeypatch.setenv("VESSELSCAN_API_KEY", "s3cret")
+    assert client.get("/v1/devices").status_code == 401
+    assert client.get("/v1/devices", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.get("/v1/devices", headers={"X-API-Key": "s3cret"}).status_code == 200
