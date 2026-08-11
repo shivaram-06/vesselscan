@@ -1,0 +1,45 @@
+{
+  "_comment": "CALIBRATION PLACEHOLDER. The term structure mirrors the AHA PREVENT total-CVD equations, but these coefficients are internal estimates, not the published values. Replace them (and validate the ethnicity modifiers against cohort data) before clinical use.",
+  "female": {
+    "intercept": -3.31,
+    "age": 0.72,
+    "non_hdl": 0.12,
+    "hdl": -0.07,
+    "sbp_below_110": -0.08,
+    "sbp_above_110": 0.31,
+    "diabetes": 0.87,
+    "smoking": 0.62,
+    "egfr_below_60": 0.32,
+    "egfr_above_60": 0.05,
+    "bmi": 0.08,
+    "antihypertensives": 0.29,
+    "statins": -0.14,
+    "age_x_diabetes": -0.11,
+    "age_x_smoking": -0.09
+  },
+  "male": {
+    "intercept": -3.03,
+    "age": 0.68,
+    "non_hdl": 0.11,
+    "hdl": -0.06,
+    "sbp_below_110": -0.07,
+    "sbp_above_110": 0.29,
+    "diabetes": 0.75,
+    "smoking": 0.58,
+    "egfr_below_60": 0.3,
+    "egfr_above_60": 0.05,
+    "bmi": 0.07,
+    "antihypertensives": 0.26,
+    "statins": -0.13,
+    "age_x_diabetes": -0.1,
+    "age_x_smoking": -0.08
+  },
+  "ethnicity_modifiers": {
+    "south_asian": 1.45,
+    "east_asian": 0.9,
+    "black": 1.15,
+    "hispanic": 1.05,
+    "white": 1.0,
+    "other": 1.0
+  }
+}
