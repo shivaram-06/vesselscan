@@ -90,6 +90,11 @@ waveform without any hardware.
 | --- | --- |
 | `VESSELSCAN_GCS_BUCKET` | Store the audit trail in Google Cloud Storage. |
 | `VESSELSCAN_AUDIT_DIR` | Local audit directory when no bucket is set (default `/tmp/vesselscan-audit`). |
+| `VESSELSCAN_API_KEY` | When set, every request must carry a matching `X-API-Key` header. Set it for any deployment — the endpoints carry patient data. |
+
+`scan_id` is optional and, when supplied, must match `[A-Za-z0-9_-]{1,64}` (it becomes an
+object key). Submitting an identifier that is already archived returns `409` rather than
+overwriting the entry.
 
 ## Clinical calibration
 

@@ -9,6 +9,7 @@ from typing import Any
 from .bridge import DiscoveredDevice
 
 _NOTIFICATION_QUEUE_SIZE = 256
+_DISCONNECTED = object()
 
 
 class BleakTransport:
@@ -24,6 +25,7 @@ class BleakTransport:
         self._scanner_cls = BleakScanner
         self._client_cls = BleakClient
         self._clients: dict[str, Any] = {}
+        self._queues: dict[str, asyncio.Queue[object]] = {}
 
     async def scan(self, timeout: float) -> Sequence[DiscoveredDevice]:
         found = await self._scanner_cls.discover(timeout=timeout, return_adv=True)
@@ -37,7 +39,14 @@ class BleakTransport:
         ]
 
     async def connect(self, address: str) -> None:
-        client = self._client_cls(address)
+        loop = asyncio.get_running_loop()
+
+        def on_disconnect(_: Any) -> None:
+            queue = self._queues.get(address)
+            if queue is not None:
+                loop.call_soon_threadsafe(queue.put_nowait, _DISCONNECTED)
+
+        client = self._client_cls(address, disconnected_callback=on_disconnect)
         await client.connect()
         self._clients[address] = client
 
@@ -53,10 +62,13 @@ class BleakTransport:
 
         A bounded queue applies backpressure: if the consumer falls behind, the
         oldest pending packet is dropped rather than growing the queue without
-        limit.
+        limit. Packets are the only thing that wakes the consumer, so the
+        disconnect callback pushes a sentinel — otherwise a watch that drops
+        the link would park the session forever.
         """
         client = self._clients[address]
-        queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=_NOTIFICATION_QUEUE_SIZE)
+        queue: asyncio.Queue[object] = asyncio.Queue(maxsize=_NOTIFICATION_QUEUE_SIZE)
+        self._queues[address] = queue
 
         def on_packet(_: Any, payload: bytearray) -> None:
             if queue.full():
@@ -65,7 +77,12 @@ class BleakTransport:
 
         await client.start_notify(characteristic_uuid, on_packet)
         try:
-            while client.is_connected:
-                yield await queue.get()
+            while True:
+                packet = await queue.get()
+                if not isinstance(packet, bytes):  # _DISCONNECTED sentinel
+                    return
+                yield packet
         finally:
-            await client.stop_notify(characteristic_uuid)
+            self._queues.pop(address, None)
+            if client.is_connected:
+                await client.stop_notify(characteristic_uuid)

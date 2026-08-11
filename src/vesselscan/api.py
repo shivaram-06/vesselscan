@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from functools import lru_cache
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from . import dsp
-from .audit import AuditTrail, GcsObjectStore, LocalObjectStore, ObjectStore
+from .audit import (
+    GENESIS_HASH,
+    SCAN_ID_PATTERN,
+    AuditTrail,
+    GcsObjectStore,
+    LocalObjectStore,
+    ObjectStore,
+    ScanIdError,
+)
 from .gatt import PROFILES, Vendor
 from .pipeline import ScanRequest, analyse
 from .prevent import Ethnicity, PatientProfile, Sex
 
 MAX_SAMPLES = 60_000
+API_KEY_HEADER = "X-API-Key"
 
 
 class PatientPayload(BaseModel):
@@ -42,7 +52,20 @@ class ScanPayload(BaseModel):
     samples: list[float] = Field(min_length=16, max_length=MAX_SAMPLES)
     patient: PatientPayload
     mains_hz: float = Field(default=dsp.DEFAULT_MAINS_HZ, gt=0, le=400)
-    scan_id: str | None = None
+    scan_id: str | None = Field(default=None, pattern=SCAN_ID_PATTERN)
+
+
+def require_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
+    """Gate the service on ``VESSELSCAN_API_KEY`` when one is configured.
+
+    The endpoints carry patient data, so a deployment must set the variable;
+    leaving it unset keeps local development and tests open.
+    """
+    expected = os.getenv("VESSELSCAN_API_KEY")
+    if not expected:
+        return
+    if x_api_key is None or not hmac.compare_digest(x_api_key, expected):
+        raise HTTPException(status_code=401, detail=f"missing or invalid {API_KEY_HEADER}")
 
 
 @lru_cache(maxsize=1)
@@ -61,7 +84,11 @@ def get_audit_trail() -> AuditTrail:
     return AuditTrail(store)
 
 
-app = FastAPI(title="Universal VesselScan AI", version="3.0.0")
+app = FastAPI(
+    title="Universal VesselScan AI",
+    version="3.0.0",
+    dependencies=[Depends(require_api_key)],
+)
 
 
 @app.get("/healthz")
@@ -95,17 +122,20 @@ def create_scan(
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
-    result = analyse(
-        ScanRequest(
-            samples=payload.samples,
-            sample_rate_hz=payload.sample_rate_hz,
-            vendor=payload.vendor,
-            patient=patient,
-            mains_hz=payload.mains_hz,
-            scan_id=payload.scan_id,
-        ),
-        trail=trail,
-    )
+    try:
+        result = analyse(
+            ScanRequest(
+                samples=payload.samples,
+                sample_rate_hz=payload.sample_rate_hz,
+                vendor=payload.vendor,
+                patient=patient,
+                mains_hz=payload.mains_hz,
+                scan_id=payload.scan_id,
+            ),
+            trail=trail,
+        )
+    except ScanIdError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     return result.as_dict()
 
 
@@ -113,4 +143,8 @@ def create_scan(
 def verify_audit(trail: Annotated[AuditTrail, Depends(get_audit_trail)]) -> dict[str, Any]:
     """Recompute the hash chain over every archived scan."""
     records = trail.records()
-    return {"intact": trail.verify(), "record_count": len(records), "head": trail.head_hash()}
+    return {
+        "intact": trail.verify(records),
+        "record_count": len(records),
+        "head": records[-1].entry_hash if records else GENESIS_HASH,
+    }

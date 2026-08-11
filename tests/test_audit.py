@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
-from vesselscan.audit import GENESIS_HASH, AuditTrail, LocalObjectStore
+import pytest
+
+from vesselscan.audit import GENESIS_HASH, AuditTrail, LocalObjectStore, ScanIdError
 
 
 def _trail(tmp_path) -> AuditTrail:
@@ -49,3 +52,35 @@ def test_empty_trail_verifies(tmp_path):
     assert trail.verify()
     assert trail.head_hash() == GENESIS_HASH
     assert trail.records() == []
+
+
+@pytest.mark.parametrize("scan_id", ["../escape", "a/b", "", "x" * 65, "with space"])
+def test_scan_ids_that_could_escape_the_archive_are_rejected(tmp_path, scan_id):
+    trail = _trail(tmp_path)
+    with pytest.raises(ScanIdError):
+        trail.append(scan_id, "Garmin", 25.0, [1.0], {"accepted": True})
+    assert list(tmp_path.rglob("record.json")) == []
+
+
+def test_reusing_a_scan_id_is_refused_and_leaves_the_chain_intact(tmp_path):
+    trail = _trail(tmp_path)
+    first = trail.append("scan-1", "Garmin", 25.0, [1.0], {"accepted": True})
+    with pytest.raises(ScanIdError):
+        trail.append("scan-1", "Garmin", 25.0, [2.0], {"accepted": False})
+    assert trail.verify()
+    assert trail.head_hash() == first.entry_hash
+
+
+def test_concurrent_appends_produce_a_verifiable_chain(tmp_path):
+    trail = _trail(tmp_path)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        records = list(
+            pool.map(
+                lambda index: trail.append(
+                    f"scan-{index:03d}", "WearOS", 50.0, [float(index)], {"accepted": True}
+                ),
+                range(24),
+            )
+        )
+    assert len({record.entry_hash for record in records}) == len(records)
+    assert trail.verify()
